@@ -39,6 +39,7 @@ export const vstorage = storage as {
     allowedChannelIds: Record<string, boolean>; // channelId -> stays visible when its guild has channelAllowlistGuilds enabled
     keepDeveloperModeOn: boolean; // best-effort: forces Discord's own Developer Mode setting back on if it's found off
     messageLinkSelection: { guildId: string; channelId: string; messageId: string }[]; // messages queued up via the long-press menu for bulk link copy; not part of STORAGE_KEYS backup since it's working state, not a setting
+    autoQueueOnSearchTap: boolean; // best-effort: tapping a message search result also queues its link (in addition to the normal navigate-to-message behavior), since search results don't expose the long-press menu
 };
 
 export const STORAGE_KEYS = [
@@ -160,6 +161,7 @@ export default function patchOverrides() {
     vstorage.allowedChannelIds ??= {};
     vstorage.keepDeveloperModeOn ??= false;
     vstorage.messageLinkSelection ??= [];
+    vstorage.autoQueueOnSearchTap ??= false;
 
     // Every findByProps/findByStoreName lookup below is resolved here, inside
     // patchOverrides() (called at onLoad), rather than at module top-level.
@@ -200,6 +202,31 @@ export default function patchOverrides() {
     // to the message long-press sheet specifically (filtering openLazy calls
     // by key === "MessageLongPressActionSheet").
     const LazyActionSheet = findByProps("openLazy", "hideActionSheet");
+    // The hook behind every tappable message-search-result row across the
+    // app (confirmed via nexpid's published local-pins plugin, which patches
+    // its returned press function the same way for its own "pins" search
+    // tab). Search result rows don't open the standard long-press action
+    // sheet at all — tapping one only ever navigates to the message — so
+    // this is the only lever available for queuing a link straight from
+    // search without leaving it. Unlike the action-sheet patch above, the
+    // exact calling signature of the returned press function isn't confirmed
+    // from a reference (local-pins only shows it being called, not its
+    // signature), so this is a best-effort inference guarded end-to-end with
+    // try/catch and always falls through to the real press function
+    // unchanged, win or lose.
+    const searchItemPressUtils = findByProps("useOnPressSearchItem");
+
+    const queueMessageLink = (channelId: string, messageId: string) => {
+        if (!channelId || !messageId) return;
+        const already = vstorage.messageLinkSelection.some(
+            entry => entry.channelId === channelId && entry.messageId === messageId,
+        );
+        if (already) return;
+        const guildId = ChannelStore?.getChannel?.(channelId)?.guild_id ?? "@me";
+        vstorage.messageLinkSelection = [...vstorage.messageLinkSelection, { guildId, channelId, messageId }];
+        showToast(`選択に追加しました (${vstorage.messageLinkSelection.length}件)`, getAssetIDByName("LinkIcon"));
+    };
+
     // Only the guild-aware getAvatarURL(guildId, ...)/getAvatarSource(guildId)
     // instance methods below receive a guild directly (e.g. profile popups).
     // The plain module-level getUserAvatarURL/getUserAvatarSource(user, animate)
@@ -784,6 +811,32 @@ export default function patchOverrides() {
                     return rendered;
                 });
             });
+        }),
+
+        // Best-effort companion to the above for the one screen that patch
+        // doesn't reach: message search results, which only ever navigate to
+        // the message on tap (no long-press action sheet at all — confirmed
+        // by hand, not an assumption). When enabled, wraps the shared
+        // "navigate to this search result" hook so every tap also queues the
+        // message's link, in addition to (not instead of) still navigating
+        // there as before. Off by default since it changes what a plain tap
+        // does; the exact shape of what this hook is called with isn't
+        // confirmed from any reference, so every layer here is guarded and
+        // falls through to completely normal behavior if anything doesn't
+        // match.
+        typeof searchItemPressUtils?.useOnPressSearchItem === "function" && after("useOnPressSearchItem", searchItemPressUtils, (_args: unknown[], press: any) => {
+            if (typeof press !== "function") return press;
+            return (...pressArgs: any[]) => {
+                if (vstorage.autoQueueOnSearchTap) {
+                    try {
+                        const message = pressArgs.find((arg: any) => arg?.id && arg?.channel_id);
+                        if (message) queueMessageLink(message.channel_id, message.id);
+                    } catch {
+                        // best-effort only — the tap must still navigate below either way
+                    }
+                }
+                return press(...pressArgs);
+            };
         }),
     ].filter(Boolean) as (() => void)[];
 

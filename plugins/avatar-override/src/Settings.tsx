@@ -855,8 +855,16 @@ function MessageLinkSelectionSection() {
     return (
         <FormSection title="メッセージリンクの一括コピー">
             <FormText style={{ padding: 16, color: semanticColors.TEXT_MUTED }}>
-                メッセージを長押しすると、長押しメニューの一番上に「まとめてコピー用に選択に追加」という行が出ます。複数のメッセージ (検索結果を含む、違うチャンネル・サーバーをまたいでもOK) でこれをタップして選択してから、ここで一括コピーできます。長押しメニュー側にも同じ「まとめてコピー」ボタンが出ます。
+                メッセージを長押しすると、長押しメニューの一番上に「まとめてコピー用に選択に追加」という行が出ます。複数のメッセージ (違うチャンネル・サーバーをまたいでもOK) でこれをタップして選択してから、ここで一括コピーできます。長押しメニュー側にも同じ「まとめてコピー」ボタンが出ます。
             </FormText>
+            <FormText style={{ paddingHorizontal: 16, paddingBottom: 8, color: semanticColors.TEXT_MUTED }}>
+                検索結果の画面は長押しメニューが開けず (タップするとメッセージへ移動するだけ)、下のスイッチをONにすると、検索結果をタップした時に (移動はそのまま) そのメッセージも自動で選択に追加されます。この部分は動作未確認のベストエフォートです (うまく追加されない場合は手応えとして教えてください)。
+            </FormText>
+            <FormSwitchRow
+                label="検索結果タップで自動的に選択に追加"
+                value={vstorage.autoQueueOnSearchTap}
+                onValueChange={(value: boolean) => { vstorage.autoQueueOnSearchTap = value; }}
+            />
             <FormRow
                 label={`選択中: ${selection.length}件`}
                 subLabel={selection.length === 0 ? "まだ何も選択されていません" : undefined}
