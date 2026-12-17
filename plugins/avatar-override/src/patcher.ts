@@ -202,6 +202,14 @@ export default function patchOverrides() {
     // to the message long-press sheet specifically (filtering openLazy calls
     // by key === "MessageLongPressActionSheet").
     const LazyActionSheet = findByProps("openLazy", "hideActionSheet");
+    // TEMPORARY DIAGNOSTIC helper state (see the openLazy patch below).
+    const seenActionSheetKeys = new Set<string>();
+    // TEMPORARY DIAGNOSTIC: no "[debug] key=..." toast appeared at all when
+    // long-pressing a message, meaning the openLazy patch below may never be
+    // firing in the first place. Confirms right away whether LazyActionSheet
+    // itself resolved to something with a real openLazy function. Remove
+    // once resolved.
+    showToast(`[debug] LazyActionSheet openLazy=${typeof LazyActionSheet?.openLazy}`, getAssetIDByName("LinkIcon"));
     // The hook behind every tappable message-search-result row across the
     // app (confirmed via nexpid's published local-pins plugin, which patches
     // its returned press function the same way for its own "pins" search
@@ -743,13 +751,14 @@ export default function patchOverrides() {
         // same resolved promise/component is reused for every subsequent
         // long-press).
         typeof LazyActionSheet?.openLazy === "function" && before("openLazy", LazyActionSheet, ([component, key, msg]: [Promise<any> | undefined, string, any]) => {
-            // TEMPORARY DIAGNOSTIC: the custom row isn't showing up on a real
-            // device despite the patch being structurally identical to
-            // nexpid's published, working local-pins plugin. Reports every
-            // actionsheet key containing "message" (case-insensitive) so the
-            // real key can be confirmed if "MessageLongPressActionSheet" has
-            // since been renamed on this build. Remove once resolved.
-            if (typeof key === "string" && key.toLowerCase().includes("message")) {
+            // TEMPORARY DIAGNOSTIC: no "[debug] key=..." toast appeared at
+            // all last round, so this now reports EVERY distinct actionsheet
+            // key seen (once each, deduped) rather than only ones containing
+            // "message" — in case the real key for a message long-press
+            // doesn't contain that substring at all on this build. Remove
+            // once resolved.
+            if (typeof key === "string" && !seenActionSheetKeys.has(key)) {
+                seenActionSheetKeys.add(key);
                 showToast(`[debug] key=${key}`, getAssetIDByName("LinkIcon"));
             }
 
