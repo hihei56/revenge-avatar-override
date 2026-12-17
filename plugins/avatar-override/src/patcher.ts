@@ -1,7 +1,13 @@
 import { find, findByProps, findByStoreName } from "@vendetta/metro";
-import { ReactNative as RN } from "@vendetta/metro/common";
+import { clipboard, React, ReactNative as RN } from "@vendetta/metro/common";
 import { after, before } from "@vendetta/patcher";
 import { storage } from "@vendetta/plugin";
+import { findInReactTree } from "@vendetta/utils";
+import { getAssetIDByName } from "@vendetta/ui/assets";
+import { Forms } from "@vendetta/ui/components";
+import { showToast } from "@vendetta/ui/toasts";
+
+const { FormRow } = Forms;
 
 export const vstorage = storage as {
     overrides: Record<string, string>; // userId -> avatar URL
@@ -186,6 +192,12 @@ export default function patchOverrides() {
     const GuildChannelStore = findByStoreName("GuildChannelStore");
     const ReadStateStore = findByStoreName("ReadStateStore");
     const SelectedChannelStore = findByStoreName("SelectedChannelStore");
+    // Resolves the shared module behind every long-press action sheet in the
+    // app (profile popups, message actions, etc.) — the real, verified
+    // technique nexpid's published local-pins plugin uses to add a custom row
+    // to the message long-press sheet specifically (filtering openLazy calls
+    // by key === "MessageLongPressActionSheet").
+    const LazyActionSheet = findByProps("openLazy", "hideActionSheet");
     // Only the guild-aware getAvatarURL(guildId, ...)/getAvatarSource(guildId)
     // instance methods below receive a guild directly (e.g. profile popups).
     // The plain module-level getUserAvatarURL/getUserAvatarSource(user, animate)
@@ -680,6 +692,54 @@ export default function patchOverrides() {
         typeof ReadStateStore?.getUnreadCount === "function" && after("getUnreadCount", ReadStateStore, ([channelId]) => {
             if (!hasAnyKey(vstorage.hideUnreadIndicatorsGuilds)) return;
             if (vstorage.hideUnreadIndicatorsGuilds[ChannelStore?.getChannel?.(channelId)?.guild_id]) return 0;
+        }),
+
+        // Adds a "メッセージリンクをコピー" row to the top of every message's
+        // long-press action sheet (LazyActionSheet's own
+        // "MessageLongPressActionSheet" key) — including, as far as this is
+        // the one shared sheet every message long-press in the app routes
+        // through, message search results. Verified technique (not a guess):
+        // nexpid's published local-pins plugin inserts a custom row into this
+        // exact same sheet the same way. The patch on the resolved sheet
+        // component is torn down via useEffect's cleanup the moment that one
+        // sheet instance unmounts, so it never accumulates duplicate patches
+        // across repeated opens (the same resolved promise/component is
+        // reused for every subsequent long-press).
+        typeof LazyActionSheet?.openLazy === "function" && before("openLazy", LazyActionSheet, ([component, key, msg]: [Promise<any> | undefined, string, any]) => {
+            if (key !== "MessageLongPressActionSheet" || !component?.then) return;
+            const message = msg?.message;
+            if (!message?.id || !message?.channel_id) return;
+
+            component.then((resolved: any) => {
+                if (!resolved || typeof resolved.default !== "function") return;
+
+                const unpatchRender = after("default", resolved, (_args: unknown[], rendered: any) => {
+                    try {
+                        React.useEffect(() => () => unpatchRender(), []);
+
+                        const buttons = findInReactTree(rendered, (x: any) => Array.isArray(x) && x[0]?.type?.name === "ButtonRow");
+                        if (!Array.isArray(buttons)) return rendered;
+
+                        buttons.unshift(
+                            React.createElement(FormRow, {
+                                label: "メッセージリンクをコピー",
+                                leading: React.createElement(FormRow.Icon, { source: getAssetIDByName("LinkIcon") }),
+                                onPress: () => {
+                                    const channel = ChannelStore?.getChannel?.(message.channel_id);
+                                    const guildId = channel?.guild_id ?? "@me";
+                                    const link = `https://discord.com/channels/${guildId}/${message.channel_id}/${message.id}`;
+                                    clipboard.setString(link);
+                                    showToast("メッセージリンクをコピーしました", getAssetIDByName("LinkIcon"));
+                                    LazyActionSheet?.hideActionSheet?.();
+                                },
+                            }),
+                        );
+                    } catch {
+                        // best-effort only — never break the action sheet over this
+                    }
+                    return rendered;
+                });
+            });
         }),
     ].filter(Boolean) as (() => void)[];
 
