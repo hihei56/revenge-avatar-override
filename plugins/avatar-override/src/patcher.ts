@@ -202,14 +202,6 @@ export default function patchOverrides() {
     // to the message long-press sheet specifically (filtering openLazy calls
     // by key === "MessageLongPressActionSheet").
     const LazyActionSheet = findByProps("openLazy", "hideActionSheet");
-    // TEMPORARY DIAGNOSTIC helper state (see the openLazy patch below).
-    const seenActionSheetKeys = new Set<string>();
-    // TEMPORARY DIAGNOSTIC: no "[debug] key=..." toast appeared at all when
-    // long-pressing a message, meaning the openLazy patch below may never be
-    // firing in the first place. Confirms right away whether LazyActionSheet
-    // itself resolved to something with a real openLazy function. Remove
-    // once resolved.
-    showToast(`[debug] LazyActionSheet openLazy=${typeof LazyActionSheet?.openLazy}`, getAssetIDByName("LinkIcon"));
     // The hook behind every tappable message-search-result row across the
     // app (confirmed via nexpid's published local-pins plugin, which patches
     // its returned press function the same way for its own "pins" search
@@ -751,33 +743,36 @@ export default function patchOverrides() {
         // same resolved promise/component is reused for every subsequent
         // long-press).
         typeof LazyActionSheet?.openLazy === "function" && before("openLazy", LazyActionSheet, ([component, key, msg]: [Promise<any> | undefined, string, any]) => {
-            // TEMPORARY DIAGNOSTIC: no "[debug] key=..." toast appeared at
-            // all last round, so this now reports EVERY distinct actionsheet
-            // key seen (once each, deduped) rather than only ones containing
-            // "message" — in case the real key for a message long-press
-            // doesn't contain that substring at all on this build. Remove
-            // once resolved.
-            if (typeof key === "string" && !seenActionSheetKeys.has(key)) {
-                seenActionSheetKeys.add(key);
-                showToast(`[debug] key=${key}`, getAssetIDByName("LinkIcon"));
-            }
-
             if (key !== "MessageLongPressActionSheet" || !component?.then) return;
             const message = msg?.message;
             if (!message?.id || !message?.channel_id) return;
 
             component.then((resolved: any) => {
-                // TEMPORARY DIAGNOSTIC
-                showToast(`[debug] resolved=${!!resolved} default=${typeof resolved?.default}`, getAssetIDByName("LinkIcon"));
                 if (!resolved || typeof resolved.default !== "function") return;
 
                 const unpatchRender = after("default", resolved, (_args: unknown[], rendered: any) => {
                     try {
                         React.useEffect(() => () => unpatchRender(), []);
 
-                        const buttons = findInReactTree(rendered, (x: any) => Array.isArray(x) && x[0]?.type?.name === "ButtonRow");
+                        // Confirmed by device testing: findInReactTree's
+                        // ButtonRow-type-name filter (the exact technique
+                        // nexpid's local-pins uses) finds nothing on this
+                        // build — buttonsFound=false, count=undefined. Rather
+                        // than guess at whatever the renamed component is now
+                        // called, fall back to a structural match instead:
+                        // any array whose every element has a function
+                        // onPress prop, which is what actually makes
+                        // something a pressable action-sheet row regardless
+                        // of what the component class itself is named.
+                        let buttons = findInReactTree(rendered, (x: any) => Array.isArray(x) && x[0]?.type?.name === "ButtonRow");
+                        let matchedBy = "ButtonRow-name";
+                        if (!Array.isArray(buttons)) {
+                            buttons = findInReactTree(rendered, (x: any) =>
+                                Array.isArray(x) && x.length > 0 && x.every((item: any) => typeof item?.props?.onPress === "function"));
+                            matchedBy = "onPress-shape";
+                        }
                         // TEMPORARY DIAGNOSTIC
-                        showToast(`[debug] buttonsFound=${Array.isArray(buttons)} count=${(buttons as any)?.length}`, getAssetIDByName("LinkIcon"));
+                        showToast(`[debug] buttonsFound=${Array.isArray(buttons)} via=${matchedBy} count=${(buttons as any)?.length}`, getAssetIDByName("LinkIcon"));
                         if (!Array.isArray(buttons)) return rendered;
 
                         const channel = ChannelStore?.getChannel?.(message.channel_id);
