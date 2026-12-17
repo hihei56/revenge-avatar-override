@@ -38,6 +38,7 @@ export const vstorage = storage as {
     channelAllowlistGuilds: Record<string, boolean>; // guildId -> channel list only shows channels registered in allowedChannelIds (plus whichever one is open) in that guild
     allowedChannelIds: Record<string, boolean>; // channelId -> stays visible when its guild has channelAllowlistGuilds enabled
     keepDeveloperModeOn: boolean; // best-effort: forces Discord's own Developer Mode setting back on if it's found off
+    messageLinkSelection: { guildId: string; channelId: string; messageId: string }[]; // messages queued up via the long-press menu for bulk link copy; not part of STORAGE_KEYS backup since it's working state, not a setting
 };
 
 export const STORAGE_KEYS = [
@@ -158,6 +159,7 @@ export default function patchOverrides() {
     vstorage.channelAllowlistGuilds ??= {};
     vstorage.allowedChannelIds ??= {};
     vstorage.keepDeveloperModeOn ??= false;
+    vstorage.messageLinkSelection ??= [];
 
     // Every findByProps/findByStoreName lookup below is resolved here, inside
     // patchOverrides() (called at onLoad), rather than at module top-level.
@@ -694,17 +696,25 @@ export default function patchOverrides() {
             if (vstorage.hideUnreadIndicatorsGuilds[ChannelStore?.getChannel?.(channelId)?.guild_id]) return 0;
         }),
 
-        // Adds a "メッセージリンクをコピー" row to the top of every message's
+        // Adds "リンクをまとめてコピーに追加/削除" (and, once 2+ are queued, a
+        // "選択したN件のリンクをコピー" row) to the top of every message's
         // long-press action sheet (LazyActionSheet's own
         // "MessageLongPressActionSheet" key) — including, as far as this is
         // the one shared sheet every message long-press in the app routes
-        // through, message search results. Verified technique (not a guess):
-        // nexpid's published local-pins plugin inserts a custom row into this
-        // exact same sheet the same way. The patch on the resolved sheet
-        // component is torn down via useEffect's cleanup the moment that one
-        // sheet instance unmounts, so it never accumulates duplicate patches
-        // across repeated opens (the same resolved promise/component is
-        // reused for every subsequent long-press).
+        // through, message search results. Discord already has its own
+        // single-message "Copy Message Link" built in, so this is purely the
+        // bulk/multi-message case: tap this on several messages (across
+        // different searches/channels — selection persists in vstorage) to
+        // queue them up, then tap the "copy all" row once to get every
+        // queued link, one per line, in a single clipboard paste.
+        //
+        // Technique verified (not a guess): nexpid's published local-pins
+        // plugin inserts a custom row into this exact same sheet the same
+        // way. The patch on the resolved sheet component is torn down via
+        // useEffect's cleanup the moment that one sheet instance unmounts, so
+        // it never accumulates duplicate patches across repeated opens (the
+        // same resolved promise/component is reused for every subsequent
+        // long-press).
         typeof LazyActionSheet?.openLazy === "function" && before("openLazy", LazyActionSheet, ([component, key, msg]: [Promise<any> | undefined, string, any]) => {
             if (key !== "MessageLongPressActionSheet" || !component?.then) return;
             const message = msg?.message;
@@ -720,20 +730,54 @@ export default function patchOverrides() {
                         const buttons = findInReactTree(rendered, (x: any) => Array.isArray(x) && x[0]?.type?.name === "ButtonRow");
                         if (!Array.isArray(buttons)) return rendered;
 
-                        buttons.unshift(
+                        const channel = ChannelStore?.getChannel?.(message.channel_id);
+                        const guildId = channel?.guild_id ?? "@me";
+                        const channelId: string = message.channel_id;
+                        const messageId: string = message.id;
+
+                        const selection = vstorage.messageLinkSelection;
+                        const existingIndex = selection.findIndex(
+                            entry => entry.channelId === channelId && entry.messageId === messageId,
+                        );
+                        const isSelected = existingIndex !== -1;
+
+                        const toggleRows: any[] = [
                             React.createElement(FormRow, {
-                                label: "メッセージリンクをコピー",
+                                label: isSelected
+                                    ? `まとめてコピーの選択から外す (${selection.length}件選択中)`
+                                    : `まとめてコピー用に選択に追加 (${selection.length}件選択中)`,
                                 leading: React.createElement(FormRow.Icon, { source: getAssetIDByName("LinkIcon") }),
                                 onPress: () => {
-                                    const channel = ChannelStore?.getChannel?.(message.channel_id);
-                                    const guildId = channel?.guild_id ?? "@me";
-                                    const link = `https://discord.com/channels/${guildId}/${message.channel_id}/${message.id}`;
-                                    clipboard.setString(link);
-                                    showToast("メッセージリンクをコピーしました", getAssetIDByName("LinkIcon"));
-                                    LazyActionSheet?.hideActionSheet?.();
+                                    if (isSelected) {
+                                        vstorage.messageLinkSelection = selection.filter((_, i) => i !== existingIndex);
+                                        showToast("選択から外しました", getAssetIDByName("LinkIcon"));
+                                    } else {
+                                        vstorage.messageLinkSelection = [...selection, { guildId, channelId, messageId }];
+                                        showToast(`選択に追加しました (${selection.length + 1}件)`, getAssetIDByName("LinkIcon"));
+                                    }
                                 },
                             }),
-                        );
+                        ];
+
+                        if (selection.length > 0) {
+                            toggleRows.push(
+                                React.createElement(FormRow, {
+                                    label: `選択した${selection.length}件のリンクをまとめてコピー`,
+                                    leading: React.createElement(FormRow.Icon, { source: getAssetIDByName("CopyIcon") }),
+                                    onPress: () => {
+                                        const links = selection
+                                            .map(entry => `https://discord.com/channels/${entry.guildId}/${entry.channelId}/${entry.messageId}`)
+                                            .join("\n");
+                                        clipboard.setString(links);
+                                        showToast(`${selection.length}件のリンクをコピーしました`, getAssetIDByName("CopyIcon"));
+                                        vstorage.messageLinkSelection = [];
+                                        LazyActionSheet?.hideActionSheet?.();
+                                    },
+                                }),
+                            );
+                        }
+
+                        buttons.unshift(...toggleRows);
                     } catch {
                         // best-effort only — never break the action sheet over this
                     }

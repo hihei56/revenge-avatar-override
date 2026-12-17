@@ -834,6 +834,56 @@ function DeveloperModeSection() {
     );
 }
 
+function MessageLinkSelectionSection() {
+    useProxy(vstorage);
+
+    const selection = vstorage.messageLinkSelection;
+
+    const copyAll = () => {
+        const links = selection
+            .map(entry => `https://discord.com/channels/${entry.guildId}/${entry.channelId}/${entry.messageId}`)
+            .join("\n");
+        clipboard.setString(links);
+        showToast(`${selection.length}件のリンクをコピーしました`, getAssetIDByName("CopyIcon"));
+    };
+
+    const clearAll = () => {
+        vstorage.messageLinkSelection = [];
+        showToast("選択をクリアしました", getAssetIDByName("CircleCheckIcon-primary"));
+    };
+
+    return (
+        <FormSection title="メッセージリンクの一括コピー">
+            <FormText style={{ padding: 16, color: semanticColors.TEXT_MUTED }}>
+                メッセージを長押しすると、長押しメニューの一番上に「まとめてコピー用に選択に追加」という行が出ます。複数のメッセージ (検索結果を含む、違うチャンネル・サーバーをまたいでもOK) でこれをタップして選択してから、ここで一括コピーできます。長押しメニュー側にも同じ「まとめてコピー」ボタンが出ます。
+            </FormText>
+            <FormRow
+                label={`選択中: ${selection.length}件`}
+                subLabel={selection.length === 0 ? "まだ何も選択されていません" : undefined}
+            />
+            {selection.length > 0 && (
+                <>
+                    <FormRow
+                        label="選択した全リンクをコピー"
+                        leading={<FormRow.Icon source={getAssetIDByName("CopyIcon")} />}
+                        onPress={copyAll}
+                    />
+                    <FormRow
+                        label="選択をクリア"
+                        leading={
+                            <FormRow.Icon
+                                source={getAssetIDByName("TrashIcon")}
+                                style={{ tintColor: semanticColors.TEXT_FEEDBACK_CRITICAL }}
+                            />
+                        }
+                        onPress={clearAll}
+                    />
+                </>
+            )}
+        </FormSection>
+    );
+}
+
 function parseDateTimeInput(text: string): number | undefined {
     const m = text.trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/);
     if (!m) return undefined;
@@ -964,6 +1014,11 @@ const settingsBlocks: SettingsBlock[] = [
         key: "developerMode",
         keywords: "開発者モード developer mode オフになる 維持",
         render: () => <DeveloperModeSection />,
+    },
+    {
+        key: "messageLinkSelection",
+        keywords: "メッセージリンク 一括コピー 検索 まとめてコピー link",
+        render: () => <MessageLinkSelectionSection />,
     },
     {
         key: "avatar",
