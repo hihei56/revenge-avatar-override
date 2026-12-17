@@ -1245,14 +1245,47 @@ const settingsBlocks: SettingsBlock[] = [
     },
 ];
 
+// Groups the flat settingsBlocks list above into collapsible categories for
+// the default (not-searching) view — ~28 always-expanded sections was the
+// direct complaint ("ゴチャゴチャしすぎ"). Keyed off the same block keys
+// rather than duplicating any block definitions, so this is purely a
+// presentation layer; search still filters the flat list exactly as before
+// (bypassing categories entirely), since that already solves "find one
+// specific thing fast" — this solves "don't show me everything at once".
+const SETTINGS_CATEGORIES: { title: string; keys: string[] }[] = [
+    { title: "概要・バックアップ・ユーティリティ", keys: ["intro", "backup", "quickIds", "developerMode", "messageLinkSelection"] },
+    { title: "アバター・ユーザー名", keys: ["avatar", "name", "guildUserIcon", "guildUserName", "guildBotIcon", "bulkExceptions"] },
+    { title: "サーバー表示 (アイコン・バナー・名前・タグ)", keys: ["guildIcon", "guildBanner", "guildHomeHeader", "guildName", "allowedTags"] },
+    { title: "チャンネル (名前・時計・表示絞り込み)", keys: ["channelName", "guildChannelBulkRename", "clockChannels", "countdown", "hideReadChannels", "hideUnreadIndicators", "channelAllowlist"] },
+    { title: "ロール・オンラインステータス", keys: ["roleDisplay", "roleDisplayExceptions", "roleColor", "hiddenStatus", "guildHideAllStatus"] },
+];
+
+function CategorySection({ title, blocks }: { title: string; blocks: SettingsBlock[] }) {
+    const [expanded, setExpanded] = React.useState(false);
+
+    return (
+        <>
+            <FormRow
+                label={title}
+                subLabel={`${blocks.length}項目`}
+                trailing={<FormRow.Arrow />}
+                onPress={() => setExpanded(e => !e)}
+            />
+            {expanded && blocks.map(block => <React.Fragment key={block.key}>{block.render()}</React.Fragment>)}
+        </>
+    );
+}
+
 export default function Settings() {
     useProxy(vstorage);
     const [search, setSearch] = React.useState("");
 
     const query = search.trim().toLowerCase();
-    const visibleBlocks = query
+    const isSearching = query !== "";
+    const visibleBlocks = isSearching
         ? settingsBlocks.filter(block => block.keywords.toLowerCase().includes(query))
         : settingsBlocks;
+    const blocksByKey = new Map(settingsBlocks.map(block => [block.key, block]));
 
     return (
         <RN.ScrollView style={{ flex: 1 }}>
@@ -1263,16 +1296,22 @@ export default function Settings() {
                     onChange={setSearch}
                 />
             </FormSection>
-            {query !== "" && visibleBlocks.length === 0 && (
+            {isSearching && visibleBlocks.length === 0 && (
                 <FormSection title="検索結果なし">
                     <FormText style={{ padding: 16, color: semanticColors.TEXT_MUTED }}>
                         一致する項目が見つかりませんでした
                     </FormText>
                 </FormSection>
             )}
-            {visibleBlocks.map(block => (
-                <React.Fragment key={block.key}>{block.render()}</React.Fragment>
-            ))}
+            {isSearching
+                ? visibleBlocks.map(block => <React.Fragment key={block.key}>{block.render()}</React.Fragment>)
+                : SETTINGS_CATEGORIES.map(category => (
+                    <CategorySection
+                        key={category.title}
+                        title={category.title}
+                        blocks={category.keys.map(key => blocksByKey.get(key)).filter(Boolean) as SettingsBlock[]}
+                    />
+                ))}
         </RN.ScrollView>
     );
 }
