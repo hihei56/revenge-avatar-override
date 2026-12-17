@@ -743,11 +743,23 @@ export default function patchOverrides() {
         // same resolved promise/component is reused for every subsequent
         // long-press).
         typeof LazyActionSheet?.openLazy === "function" && before("openLazy", LazyActionSheet, ([component, key, msg]: [Promise<any> | undefined, string, any]) => {
+            // TEMPORARY DIAGNOSTIC: the custom row isn't showing up on a real
+            // device despite the patch being structurally identical to
+            // nexpid's published, working local-pins plugin. Reports every
+            // actionsheet key containing "message" (case-insensitive) so the
+            // real key can be confirmed if "MessageLongPressActionSheet" has
+            // since been renamed on this build. Remove once resolved.
+            if (typeof key === "string" && key.toLowerCase().includes("message")) {
+                showToast(`[debug] key=${key}`, getAssetIDByName("LinkIcon"));
+            }
+
             if (key !== "MessageLongPressActionSheet" || !component?.then) return;
             const message = msg?.message;
             if (!message?.id || !message?.channel_id) return;
 
             component.then((resolved: any) => {
+                // TEMPORARY DIAGNOSTIC
+                showToast(`[debug] resolved=${!!resolved} default=${typeof resolved?.default}`, getAssetIDByName("LinkIcon"));
                 if (!resolved || typeof resolved.default !== "function") return;
 
                 const unpatchRender = after("default", resolved, (_args: unknown[], rendered: any) => {
@@ -755,6 +767,8 @@ export default function patchOverrides() {
                         React.useEffect(() => () => unpatchRender(), []);
 
                         const buttons = findInReactTree(rendered, (x: any) => Array.isArray(x) && x[0]?.type?.name === "ButtonRow");
+                        // TEMPORARY DIAGNOSTIC
+                        showToast(`[debug] buttonsFound=${Array.isArray(buttons)} count=${(buttons as any)?.length}`, getAssetIDByName("LinkIcon"));
                         if (!Array.isArray(buttons)) return rendered;
 
                         const channel = ChannelStore?.getChannel?.(message.channel_id);
